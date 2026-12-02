@@ -1,0 +1,418 @@
+# TASK 3 — MONITORING AND OBSERVABILITY DESIGN
+
+platform:
+  cloud: AWS
+  region: us-east-1
+  database: SQL Server 2022 Enterprise
+  service: Amazon RDS
+  availability: Multi-AZ
+  monitoring:
+    - Datadog
+    - CloudWatch
+  compliance:
+    - HIPAA
+    - HITRUST_E1
+
+# 1. GLOBAL TAGS
+
+global_tags:
+  env: production
+  service: healthcare-database
+  team: dba
+  cloud: aws
+  region: us-east-1
+  database: sqlserver
+  engine_version: "2022"
+  compliance:
+    - hipaa
+    - hitrust
+
+# 2. MONITOR DEFINITIONS
+
+monitors:
+
+  # MONITOR 1: CPU UTILIZATION
+  - name: PROD-RDS-SQLSERVER-CPU-CRITICAL
+    type: query alert
+    query: 'avg(last_5m):avg:aws.rds.cpuutilization{env:production} by {dbinstanceidentifier} > 85'
+    message: |
+      CRITICAL: RDS SQL Server CPU utilization exceeds 85%.
+
+      Investigate expensive queries, blocking sessions, ETL workloads,
+      and database resource consumption.
+
+      Notify: @slack-dba-alerts @pagerduty-dba
+    options:
+      thresholds:
+        warning: 75
+        critical: 85
+      notify_no_data: false
+      require_full_window: true
+      renotify_interval: 15
+    tags:
+      - env:production
+      - team:dba
+      - severity:critical
+
+  # MONITOR 2: FREE STORAGE
+  - name: PROD-RDS-SQLSERVER-FREE-STORAGE
+    type: query alert
+    query: 'min(last_5m):min:aws.rds.free_storage_space{env:production} by {dbinstanceidentifier} < 214748364800'
+    message: |
+      CRITICAL: RDS free storage is below 200 GiB.
+
+      Investigate database growth, transaction logs, and storage consumption.
+      Plan storage expansion before capacity is exhausted.
+
+      Notify: @slack-dba-alerts @pagerduty-dba
+    options:
+      thresholds:
+        warning: 322122547200
+        critical: 214748364800
+      notify_no_data: false
+      renotify_interval: 30
+    tags:
+      - env:production
+      - team:dba
+      - severity:critical
+
+  # MONITOR 3: DATABASE CONNECTIONS
+  - name: PROD-RDS-SQLSERVER-CONNECTIONS
+    type: query alert
+    query: 'avg(last_5m):avg:aws.rds.database_connections{env:production} by {dbinstanceidentifier} > 450'
+    message: |
+      WARNING: RDS database connections exceed 450.
+
+      Investigate connection pooling, application connection leaks,
+      and workload concurrency.
+
+      Notify: @slack-dba-alerts
+    options:
+      thresholds:
+        warning: 400
+        critical: 450
+      notify_no_data: false
+      renotify_interval: 30
+    tags:
+      - env:production
+      - team:dba
+      - severity:warning
+
+  # MONITOR 4: READ LATENCY
+  - name: PROD-RDS-SQLSERVER-READ-LATENCY
+    type: query alert
+    query: 'avg(last_5m):avg:aws.rds.read_latency{env:production} by {dbinstanceidentifier} > 0.020'
+    message: |
+      WARNING: RDS read latency exceeds 20 milliseconds.
+
+      Investigate storage performance, execution plans,
+      query patterns, and read workloads.
+
+      Notify: @slack-dba-alerts
+    options:
+      thresholds:
+        warning: 0.015
+        critical: 0.020
+      notify_no_data: false
+    tags:
+      - env:production
+      - team:dba
+      - severity:warning
+
+  # MONITOR 5: WRITE LATENCY
+  - name: PROD-RDS-SQLSERVER-WRITE-LATENCY
+    type: query alert
+    query: 'avg(last_5m):avg:aws.rds.write_latency{env:production} by {dbinstanceidentifier} > 0.020'
+    message: |
+      WARNING: RDS write latency exceeds 20 milliseconds.
+
+      Investigate transaction log activity, storage performance,
+      and write-intensive workloads.
+
+      Notify: @slack-dba-alerts
+    options:
+      thresholds:
+        warning: 0.015
+        critical: 0.020
+      notify_no_data: false
+    tags:
+      - env:production
+      - team:dba
+      - severity:warning
+
+  # MONITOR 6: MULTI-AZ FAILOVER EVENTS
+  - name: PROD-RDS-SQLSERVER-FAILOVER-DETECTED
+    type: log alert
+    query: 'logs("source:amazon_rds env:production event_type:rds_failover").index("*").rollup("count").last("5m") > 0'
+    message: |
+      CRITICAL: An RDS Multi-AZ failover event was detected.
+
+      Review AWS RDS events and investigate failover activity
+      and database availability.
+
+      Validate application connectivity after failover.
+
+      Notify: @slack-dba-alerts @pagerduty-dba
+    options:
+      notify_no_data: false
+      renotify_interval: 15
+    tags:
+      - env:production
+      - team:dba
+      - severity:critical
+
+  # MONITOR 7: 14-DAY STORAGE EXHAUSTION FORECAST
+  - name: PROD-RDS-SQLSERVER-STORAGE-FORECAST
+    type: query alert
+    query: "min(next_14d):forecast(min:aws.rds.free_storage_space{env:production} by {dbinstanceidentifier}, 'linear', 2, interval=86400, history='7d') <= 0"
+    message: |
+      CRITICAL: RDS storage is forecast to reach exhaustion
+      within the next 14 days.
+
+      Investigate database growth and transaction log usage.
+      Evaluate storage expansion and capacity planning.
+
+      Notify: @slack-dba-alerts @pagerduty-dba
+    options:
+      notify_no_data: false
+      renotify_interval: 60
+    tags:
+      - env:production
+      - team:dba
+      - severity:critical
+
+  # MONITOR 8: MULTI-AZ REPLICATION HEALTH
+  # SQL Server Multi-AZ standby replication is AWS-managed.
+  # It is not an independently exposed read replica with
+  # a customer-facing replication lag metric.
+  - name: PROD-RDS-SQLSERVER-MULTIAZ-REPLICATION-HEALTH
+    type: log alert
+    query: 'logs("source:amazon_rds env:production event_type:rds_replication_health").index("*").rollup("count").last("5m") > 0'
+    message: |
+      CRITICAL: RDS Multi-AZ replication health event detected.
+
+      Review RDS events and investigate synchronization,
+      failover, and database infrastructure health.
+
+      AWS manages SQL Server Multi-AZ replication.
+      Direct standby replication lag is not exposed as a standard
+      customer-facing CloudWatch metric for this deployment type.
+
+      Notify: @slack-dba-alerts @pagerduty-dba
+    options:
+      notify_no_data: false
+      renotify_interval: 15
+    tags:
+      - env:production
+      - team:dba
+      - severity:critical
+
+  # MONITOR 9: COMPOSITE MONITOR
+  # Generate one composite monitor for every unique pair
+  # of production RDS instance critical monitors.
+  - name: PROD-RDS-SQLSERVER-MULTI-INSTANCE-CRITICAL
+    type: composite
+    query: "MONITOR_ID_INSTANCE_1 && MONITOR_ID_INSTANCE_2"
+    message: |
+      CRITICAL: Two production database instances have
+      simultaneous critical conditions.
+
+      Investigate all affected database instances.
+
+      Notify: @pagerduty-dba @slack-dba-alerts
+    options:
+      renotify_interval: 15
+    tags:
+      - env:production
+      - team:dba
+      - severity:critical
+
+  # MONITOR 10: SSIS ETL FAILURE
+  - name: PROD-SSIS-ETL-FAILURE
+    type: log alert
+    query: 'logs("env:production service:ssis status:error").index("*").rollup("count").last("5m") > 0'
+    message: |
+      CRITICAL: SSIS package execution failure detected.
+
+      Investigate the 14 SSIS packages, execution logs,
+      RDS connectivity, and S3 dependencies.
+
+      Notify: @slack-dba-alerts @pagerduty-dba
+    options:
+      notify_no_data: false
+    tags:
+      - env:production
+      - service:ssis
+      - team:dba
+      - severity:critical
+      - mute_during_etl:true
+
+  # MONITOR 11: SSRS AVAILABILITY
+  - name: PROD-SSRS-AVAILABILITY
+    type: service check
+    query: '"http.can_connect".over("env:production,service:ssrs").last(2).by("host")'
+    message: |
+      CRITICAL: SSRS reporting server is unavailable.
+
+      Investigate the reporting service, server health,
+      application connectivity, and report execution.
+
+      Notify: @slack-dba-alerts @pagerduty-dba
+    options:
+      notify_no_data: true
+    tags:
+      - env:production
+      - service:ssrs
+      - team:dba
+      - severity:critical
+
+# 3. COMPOSITE MONITOR IMPLEMENTATION
+
+composite_monitor_requirements:
+  condition: two_or_more_instances_critical
+  strategy: pairwise_composite_monitors
+  requirements:
+    - Create individual critical monitors for each RDS instance.
+    - Scope each monitor to its specific dbinstanceidentifier.
+    - Obtain the actual Datadog monitor IDs.
+    - Generate a composite monitor for every unique pair.
+    - Use AND between the two instance-level critical monitors.
+    - Route every composite alert to PagerDuty and Slack.
+    - Do not include the Multi-AZ standby as a separate customer-facing instance.
+
+  example:
+    query: "MONITOR_ID_INSTANCE_1 && MONITOR_ID_INSTANCE_2"
+
+  deployment_note: |
+    Each pairwise composite monitor pages only when both
+    corresponding instance monitors are in ALERT state.
+
+    Generate all unique pairs for the deployed RDS fleet.
+    A single Multi-AZ deployment does not expose its standby
+    as a separate customer-facing RDS instance.
+
+# 4. SCHEDULED DOWNTIME
+
+scheduled_downtime:
+  name: PROD-SSIS-SUNDAY-ETL-WINDOW
+  timezone: UTC
+  recurrence:
+    rrule: "FREQ=WEEKLY;BYDAY=SU"
+    start: "2026-12-06T23:00:00"
+    duration: "1h30m"
+  scope: "env:production AND service:ssis"
+  monitor_tags:
+    - mute_during_etl:true
+  description: |
+    Scheduled downtime for the Sunday ETL batch window.
+
+    Only SSIS batch-related notifications are muted.
+
+    RDS availability, failover, database health,
+    and security/compliance alerts remain active.
+
+  terraform_implementation: |
+    resource "datadog_downtime_schedule" "ssis_sunday_etl" {
+      scope = "env:production AND service:ssis"
+
+      monitor_identifier {
+        monitor_tags = ["mute_during_etl:true"]
+      }
+
+      recurring_schedule {
+        recurrence {
+          rrule    = "FREQ=WEEKLY;BYDAY=SU"
+          start    = "2026-12-06T23:00:00"
+          duration = "1h30m"
+        }
+
+        timezone = "UTC"
+      }
+
+      display_timezone = "UTC"
+
+      message = "Sunday ETL batch window. SSIS notifications only."
+    }
+
+# 5. NOTIFICATION ROUTING
+
+notification_routing:
+  critical:
+    - "@pagerduty-dba"
+    - "@slack-dba-alerts"
+
+  warning:
+    - "@slack-dba-alerts"
+
+  informational:
+    - "@slack-dba-alerts"
+
+# 6. MONITORING STANDARDS
+
+monitoring_standards:
+  cpu:
+    warning: 75
+    critical: 85
+    unit: percent
+
+  free_storage:
+    warning: 322122547200
+    critical: 214748364800
+    unit: bytes
+
+  database_connections:
+    warning: 400
+    critical: 450
+
+  read_latency:
+    warning_seconds: 0.015
+    critical_seconds: 0.020
+
+  write_latency:
+    warning_seconds: 0.015
+    critical_seconds: 0.020
+
+  storage_forecast:
+    days_before_exhaustion: 14
+    algorithm: linear
+    history: 7d
+
+  alerting:
+    critical: PagerDuty_and_Slack
+    warning: Slack
+
+  compliance:
+    audit_logging: enabled
+    encryption_at_rest: AWS_KMS
+    encryption_in_transit: TLS
+    security_alerts_muted: false
+
+# 7. IMPLEMENTATION REQUIREMENTS
+
+implementation_requirements:
+
+  aws:
+    - Enable RDS event subscriptions.
+    - Forward relevant RDS events to CloudWatch and Datadog.
+    - Verify CloudWatch metric collection.
+    - Verify RDS SQL Server Multi-AZ health events.
+
+  datadog:
+    - Validate all metric names and tag filters.
+    - Validate forecast query in the Datadog monitor editor.
+    - Create actual instance-level critical monitor IDs.
+    - Generate pairwise composite monitors.
+    - Configure the SSRS HTTP service check.
+    - Configure the scheduled downtime resource.
+    - Verify PagerDuty and Slack notifications.
+
+  testing:
+    - Test CPU threshold alerts.
+    - Test storage threshold alerts.
+    - Test forecast behavior using historical storage data.
+    - Test composite alerts with two critical instances.
+    - Test Sunday scheduled muting.
+    - Verify database alerts remain active during ETL muting.
+    - Verify SSIS and SSRS notifications.
+
+# END OF CONFIGURATION
